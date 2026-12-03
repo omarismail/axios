@@ -16,6 +16,10 @@ function createFakeSession() {
     stream.endStream = vi.fn();
     return stream;
   });
+  session.destroy = vi.fn(() => {
+    session.destroyed = true;
+    session.emit('close');
+  });
   session.request = originalRequest;
   session._originalRequest = originalRequest;
   return session;
@@ -189,5 +193,27 @@ describe('helpers::Http2Sessions', () => {
     // Closing the session must cancel the pending idle timer; otherwise it
     // keeps Node's event loop refed for up to sessionTimeout ms past close.
     expect(clearTimeoutSpy).toHaveBeenCalled();
+  });
+
+  it('handles session-level errors instead of leaving them unhandled', () => {
+    const session = pool.getSession('https://example.test', { sessionTimeout: 1000 });
+
+    // An EventEmitter throws on 'error' when no listener is attached, which in Node
+    // is an uncaught exception that terminates the process.
+    expect(() => session.emit('error', new Error('connect ECONNREFUSED'))).not.toThrow();
+  });
+
+  it('destroys a failed session and does not reuse it', () => {
+    const first = pool.getSession('https://example.test', { sessionTimeout: 1000 });
+
+    first.emit('error', new Error('connect ECONNREFUSED'));
+
+    expect(first.destroy).toHaveBeenCalledTimes(1);
+    expect(pool.sessions['https://example.test']).toBeUndefined();
+
+    const second = pool.getSession('https://example.test', { sessionTimeout: 1000 });
+
+    expect(second).not.toBe(first);
+    expect(connectSpy).toHaveBeenCalledTimes(2);
   });
 });

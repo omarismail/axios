@@ -5965,6 +5965,54 @@ describe('supports http with nodejs', () => {
         }
       );
     });
+
+    describe('session-level errors', () => {
+      // A session 'error' without a listener is an uncaught exception that kills the host
+      // process, so the tests also fail if the process sees one.
+      const expectRejectionWithoutUncaught = async (url) => {
+        const uncaught = [];
+        const onUncaught = (err) => uncaught.push(err);
+
+        process.on('uncaughtException', onUncaught);
+
+        try {
+          await assert.rejects(
+            axios.get(url, { httpVersion: 2, timeout: 5000 }),
+            (err) => err instanceof Error
+          );
+
+          // Give a late session 'error' event the chance to surface.
+          await setTimeoutAsync(100);
+        } finally {
+          process.removeListener('uncaughtException', onUncaught);
+        }
+
+        assert.deepStrictEqual(uncaught, []);
+      };
+
+      it('should reject instead of raising an uncaught exception when the connection is refused', async () => {
+        const probe = net.createServer();
+        await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
+        const { port } = probe.address();
+        await new Promise((resolve) => probe.close(resolve));
+
+        await expectRejectionWithoutUncaught(`http://127.0.0.1:${port}/`);
+      });
+
+      it('should reject instead of raising an uncaught exception when the peer does not speak HTTP/2', async () => {
+        const server = net.createServer((socket) => {
+          socket.on('error', () => {});
+          socket.end('HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n');
+        });
+        await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+
+        try {
+          await expectRejectionWithoutUncaught(`http://127.0.0.1:${server.address().port}/`);
+        } finally {
+          await new Promise((resolve) => server.close(resolve));
+        }
+      });
+    });
   });
 
   it('should not abort stream on settle rejection', async () => {
