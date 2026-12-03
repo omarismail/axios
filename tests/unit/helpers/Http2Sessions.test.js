@@ -190,4 +190,27 @@ describe('helpers::Http2Sessions', () => {
     // keeps Node's event loop refed for up to sessionTimeout ms past close.
     expect(clearTimeoutSpy).toHaveBeenCalled();
   });
+
+  it('does not throw on a session "error" event and evicts the session', () => {
+    const session = pool.getSession('https://example.test', { sessionTimeout: 1000 });
+
+    // Without an 'error' listener, emitting 'error' on an EventEmitter throws,
+    // which for a real ClientHttp2Session is an uncaught process-level exception.
+    expect(() => session.emit('error', new Error('ECONNREFUSED'))).not.toThrow();
+
+    expect(session.close).toHaveBeenCalledTimes(1);
+    expect(pool.sessions['https://example.test']).toBeUndefined();
+
+    pool.getSession('https://example.test', { sessionTimeout: 1000 });
+    expect(connectSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps handling session errors after the first one', () => {
+    const session = pool.getSession('https://example.test', { sessionTimeout: 1000 });
+
+    expect(() => {
+      session.emit('error', new Error('first'));
+      session.emit('error', new Error('second'));
+    }).not.toThrow();
+  });
 });
