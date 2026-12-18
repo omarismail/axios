@@ -190,4 +190,21 @@ describe('helpers::Http2Sessions', () => {
     // keeps Node's event loop refed for up to sessionTimeout ms past close.
     expect(clearTimeoutSpy).toHaveBeenCalled();
   });
+
+  it('handles session-level errors without throwing and evicts the session', () => {
+    const session = pool.getSession('https://example.test', { sessionTimeout: 1000 });
+    session.destroy = vi.fn(() => {
+      session.destroyed = true;
+    });
+
+    // An EventEmitter with no 'error' listener would throw here.
+    expect(() => session.emit('error', new Error('read ECONNRESET'))).not.toThrow();
+
+    expect(session.destroy).toHaveBeenCalled();
+    expect(pool.sessions['https://example.test']).toBeUndefined();
+
+    const next = pool.getSession('https://example.test', { sessionTimeout: 1000 });
+    expect(next).not.toBe(session);
+    expect(connectSpy).toHaveBeenCalledTimes(2);
+  });
 });
