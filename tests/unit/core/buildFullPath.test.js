@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import buildFullPath from '../../../lib/core/buildFullPath.js';
-import AxiosError from '../../../lib/core/AxiosError.js';
+import AxiosError, { REDACTED } from '../../../lib/core/AxiosError.js';
 
 describe('core::buildFullPath', () => {
   it('combines URLs when the requested URL is relative', () => {
@@ -142,5 +142,45 @@ describe('core::buildFullPath', () => {
     expect(error).toBeInstanceOf(AxiosError);
     expect(error.code).toBe(AxiosError.ERR_INVALID_URL);
     expect(error.message).toBe('Invalid URL "http:example.com/api": missing "//" after protocol');
+  });
+
+  it('redacts malformed-protocol URLs in linear time (no quadratic regex backtracking)', () => {
+    const shapes = [
+      (n) => 'http:' + '?'.repeat(n),
+      (n) => 'http:' + '?x'.repeat(n / 2),
+      (n) => 'https:' + '&?'.repeat(n / 2),
+    ];
+
+    for (const shape of shapes) {
+      const url = shape(200000);
+      const start = process.hrtime.bigint();
+      let error;
+
+      try {
+        buildFullPath(undefined, url);
+      } catch (err) {
+        error = err;
+      }
+
+      const elapsedMs = Number(process.hrtime.bigint() - start) / 1e6;
+
+      expect(error).toBeInstanceOf(AxiosError);
+      expect(error.code).toBe(AxiosError.ERR_INVALID_URL);
+      expect(elapsedMs).toBeLessThan(500);
+    }
+  });
+
+  it('still redacts parameter values when "?" appears inside a malformed URL query', () => {
+    let error;
+
+    try {
+      buildFullPath(undefined, 'http:example.com/p?a=1&b=2?c=3&token=secret');
+    } catch (err) {
+      error = err;
+    }
+
+    expect(error.message).toBe(
+      `Invalid URL "http:example.com/p?a=${REDACTED}&b=${REDACTED}&token=${REDACTED}": missing "//" after protocol`
+    );
   });
 });
